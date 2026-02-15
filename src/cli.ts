@@ -6,9 +6,12 @@
 
 import { Command, OptionValues } from 'commander';
 import { resolveConfig, validateConfig } from './config.js';
-import { CliOptions, RunSummary } from './types.js';
+import { CliOptions, RunSummary, FileInfo, ChecksumData } from './types.js';
 import { RommClient } from './romm/client.js';
 import { Reporter } from './output/reporter.js';
+import { discoverFiles } from './files/discover-files.js';
+import { computeChecksums } from './checksum/compute-checksum.js';
+import { getCachedChecksum, setCachedChecksum } from './cache/checksum-cache.js';
 
 const program = new Command();
 
@@ -204,6 +207,122 @@ function printPlannedActions(config: CliOptions): void {
 }
 
 /**
+ * Handle --dry-run command
+ */
+async function handleDryRun(config: CliOptions): Promise<void> {
+  console.log('🔍 Dry Run Mode - Discovering files and computing checksums...\n');
+
+  // Discover files
+  const files = await discoverFiles({
+    paths: config.paths,
+    uploadFiles: config.uploadFiles,
+    uploadDirs: config.uploadDirs,
+    globs: config.globs,
+    recursive: config.recursive,
+  });
+
+  if (files.length === 0) {
+    console.log('ℹ️  No files found to process.');
+    return;
+  }
+
+  console.log(`📁 Discovered ${files.length} file(s):\n`);
+
+  // Compute checksums with cache support
+  const results: Array<{ file: FileInfo; checksums: ChecksumData; cached: boolean }> = [];
+
+  for (const file of files) {
+    // Check cache first
+    const cachedChecksums = await getCachedChecksum(
+      file.absolutePath,
+      file.size,
+      file.mtime,
+      {
+        enabled: config.cacheEnabled,
+        maxMb: config.cacheMaxMb,
+        cachePath: config.cachePath,
+      },
+    );
+
+    if (cachedChecksums) {
+      results.push({ file, checksums: cachedChecksums, cached: true });
+      if (config.verbose) {
+        console.log(`  💾 Cached: ${file.absolutePath}`);
+      }
+    } else {
+      // Compute checksums
+      try {
+        const checksums = await computeChecksums(file.absolutePath, []);
+        results.push({ file, checksums, cached: false });
+
+        // Cache the result
+        await setCachedChecksum(
+          {
+            path: file.absolutePath,
+            size: file.size,
+            mtime: file.mtime,
+            checksums,
+          },
+          {
+            enabled: config.cacheEnabled,
+            maxMb: config.cacheMaxMb,
+            cachePath: config.cachePath,
+          },
+        );
+
+        if (config.verbose) {
+          console.log(`  ✅ Computed: ${file.absolutePath}`);
+        }
+      } catch (error) {
+        console.error(`  ❌ Error: ${file.absolutePath} - ${error instanceof Error ? error.message : 'Unknown error'}`);
+      }
+    }
+  }
+
+  // Print results
+  console.log('\n📊 Results:\n');
+
+  if (config.json) {
+    console.log(
+      JSON.stringify(
+        {
+          files: results.map((r) => ({
+            path: r.file.absolutePath,
+            size: r.file.size,
+            cached: r.cached,
+            checksums: r.checksums,
+          })),
+          summary: {
+            total: results.length,
+            fromCache: results.filter((r) => r.cached).length,
+            computed: results.filter((r) => !r.cached).length,
+          },
+        },
+        null,
+        2,
+      ),
+    );
+  } else {
+    for (const { file, checksums, cached } of results) {
+      console.log(`📄 ${file.absolutePath}`);
+      console.log(`   Size: ${(file.size / 1024 / 1024).toFixed(2)} MB`);
+      console.log(`   CRC32: ${checksums.crc32}`);
+      console.log(`   MD5: ${checksums.md5}`);
+      console.log(`   SHA1: ${checksums.sha1}`);
+      console.log(`   Source: ${cached ? '💾 Cache' : '🔐 Computed'}`);
+      console.log('');
+    }
+
+    const cached = results.filter((r) => r.cached).length;
+    const computed = results.filter((r) => !r.cached).length;
+
+    console.log(`\n📈 Summary: ${results.length} files total`);
+    console.log(`   From cache: ${cached}`);
+    console.log(`   Computed: ${computed}`);
+  }
+}
+
+/**
  * Handle --list-platforms command
  */
 async function handleListPlatforms(config: CliOptions): Promise<void> {
@@ -245,11 +364,26 @@ async function main(): Promise<void> {
   const config = convertOptions(opts, paths);
 
   // Validate configuration
-  const errors = validateConfig(config);
-  if (errors.length > 0) {
-    console.error('❌ Configuration errors:');
-    errors.forEach((err) => console.error(`  - ${err}`));
-    process.exit(2);
+  // Note: dry-run doesn't require RomM connection credentials
+  if (!config.dryRun) {
+    const errors = validateConfig(config);
+    if (errors.length > 0) {
+      console.error('❌ Configuration errors:');
+      errors.forEach((err) => console.error(`  - ${err}`));
+      process.exit(2);
+    }
+  } else {
+    // For dry-run, only check that we have files to process
+    const hasFiles =
+      config.paths.length > 0 ||
+      config.uploadFiles.length > 0 ||
+      config.uploadDirs.length > 0 ||
+      config.globs.length > 0;
+
+    if (!hasFiles) {
+      console.error('❌ No files specified. Provide paths, --upload-file, --upload-dir, or --glob.');
+      process.exit(2);
+    }
   }
 
   // Handle --list-platforms (no password validation needed here, handled in function)
@@ -258,7 +392,13 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  // For other operations, password is required
+  // Handle --dry-run
+  if (config.dryRun) {
+    await handleDryRun(config);
+    process.exit(0);
+  }
+
+  // For upload operations, password is required
   if (!config.password) {
     console.error('❌ Password required. Use --password or ROMM_PASSWORD env var.');
     process.exit(2);
@@ -267,7 +407,7 @@ async function main(): Promise<void> {
   // Print planned actions
   printPlannedActions(config);
 
-  // TODO: Phase 2+ implementation
+  // TODO: Phase 3+ implementation (upload workflow)
   console.log('ℹ️  Upload functionality coming in later phases.\n');
 
   // Simulate success for now
