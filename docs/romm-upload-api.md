@@ -40,9 +40,9 @@ POST /api/roms
 - `Authorization: Bearer {access_token}`
 
 ### Additional Upload Headers
-- `X-Upload-Platform: {platform_id}`
-- `X-Upload-Filename: {filename}`
-- `X-CSRFToken: {csrf_token}` (optional but recommended)
+- `X-Upload-Platform: {platform_id}` (required)
+- `X-Upload-Filename: {filename}` (required)
+- `X-CSRFToken: {csrf_token}` (required - obtained from GET `/api/platforms` response headers)
 
 ### Content-Type
 ```
@@ -69,8 +69,10 @@ Content-Type: application/octet-stream
 - `platform_id`: Numeric ID of the platform (e.g., 1 for NES, 2 for SNES)
 - `filename`: Name of the file as it should appear in RomM
 
-**Optional Headers:**
-- `X-CSRFToken`: CSRF token obtained from GET request to platforms endpoint
+**Required Headers:**
+- `X-Upload-Platform`: Numeric platform ID
+- `X-Upload-Filename`: The filename being uploaded
+- `X-CSRFToken`: CSRF token obtained from GET `/api/platforms` response headers
 
 ## Platform Resolution
 
@@ -222,10 +224,10 @@ The implementation includes exponential backoff retry for:
 
 ## File Size Limits
 
-RomM may enforce file size limits. Recommended to add pre-upload validation:
+RomM server may enforce file size limits. It's recommended to add pre-upload validation, but actual limits are configured on the server side and may vary by installation:
 
 ```typescript
-const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100MB
+const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100MB (recommended default)
 if (fileSize > MAX_FILE_SIZE) {
   throw new Error('File too large');
 }
@@ -250,8 +252,9 @@ if (fileSize > MAX_FILE_SIZE) {
 1. **Token Storage**: Store tokens securely, implement token refresh
 2. **Input Validation**: Validate file paths and sizes before upload
 3. **Checksum Verification**: Always verify file integrity
-4. **Error Handling**: Don't leak sensitive information in error messages
-5. **Rate Limiting**: Respect API rate limits to avoid being blocked
+4. **CSRF Protection**: Include CSRF token in upload requests to prevent cross-site request forgery
+5. **Error Handling**: Don't leak sensitive information in error messages
+6. **Rate Limiting**: Respect API rate limits to avoid being blocked
 
 ## Configuration Options
 
