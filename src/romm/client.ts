@@ -425,6 +425,13 @@ export class RommClient {
           );
         }
       } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message.startsWith('❌ File with the same checksum already exists in RomM')
+        ) {
+          throw error;
+        }
+
         // If lookup fails, proceed to attempt upload; we don't want to block entire operation on a single API failure
         if (!(error instanceof Error && error.message.includes('404'))) {
           console.warn(
@@ -438,23 +445,15 @@ export class RommClient {
     const { readFile } = await import('fs/promises');
     const fileData = await readFile(filePath);
 
-    // Create multipart form data with correct format
-    const boundary = `----FormBoundary${Date.now()}`;
-    const partHeaders = [
-      `--${boundary}`,
-      `Content-Disposition: form-data; name="file"; filename="${filename}"`,
-      'Content-Type: application/octet-stream',
-      '',
-      '',
-    ].join('\r\n');
-
-    const endBoundary = `\r\n--${boundary}--\r\n`;
-    const body = Buffer.concat([Buffer.from(partHeaders), fileData, Buffer.from(endBoundary)]);
+    // RomM expects the multipart field name to match X-Upload-Filename.
+    // Use FormData so boundary formatting is handled by fetch.
+    const body = new FormData();
+    body.append(filename, new Blob([fileData], { type: 'application/octet-stream' }), filename);
+    body.append('x-upload-platform', String(platformId));
 
     const url = this._getUrl('/roms');
 
     const headers: Record<string, string> = {
-      'Content-Type': `multipart/form-data; boundary=${boundary}`,
       Authorization: `Bearer ${this._accessToken}`,
       'X-Upload-Platform': String(platformId),
       'X-Upload-Filename': filename,
