@@ -1,0 +1,249 @@
+#!/usr/bin/env node
+/**
+ * RomM Uploader CLI
+ * Linux-first TypeScript CLI for uploading ROMs to RomM
+ */
+
+import { Command, OptionValues } from 'commander';
+import { resolveConfig, validateConfig } from './config.js';
+import { CliOptions, RunSummary } from './types.js';
+
+const program = new Command();
+
+program
+  .name('romm-uploader')
+  .description('Upload ROMs to your RomM instance')
+  .version('0.1.0')
+  .argument('[paths...]', 'ROM file or directory paths to process')
+
+  // Core connection options
+  .option('--base-url <url>', 'ROMM base URL (or ROMM_BASE_URL env var)')
+  .option('--username <user>', 'ROMM username (or ROMM_USERNAME env var)')
+  .option('--password <pass>', 'ROMM password (or ROMM_PASSWORD env var)')
+
+  // Platform options
+  .option('--platform <value>', 'Target platform (slug, name, or numeric ID)')
+
+  // Explicit input options
+  .option('--upload-file <path>', 'Upload a specific file (repeatable)', collect, [])
+  .option('--upload-dir <path>', 'Upload all files in directory (repeatable)', collect, [])
+  .option('--glob <pattern>', 'Upload files matching glob pattern (repeatable)', collect, [])
+
+  // Checksum options
+  .option('--checksum <algo>', 'Additional hash algorithm for reporting (repeatable)', collect, [])
+  .option('--cache-enabled <true|false>', 'Enable disk checksum cache', parseBoolean, true)
+  .option('--cache-max-mb <n>', 'Checksum cache size cap in MB', parseInt, 4)
+  .option('--cache-path <path>', 'Override checksum cache file location')
+
+  // Auth options
+  .option('--auth-cache-enabled <true|false>', 'Enable auth token cache', parseBoolean, true)
+  .option('--auth-cache-path <path>', 'Override auth token cache file location')
+  .option(
+    '--auth-reauth-skew-seconds <n>',
+    'Refresh/re-auth early window before expiry',
+    parseInt,
+    60,
+  )
+
+  // Request options
+  .option('--request-timeout-seconds <n>', 'HTTP request timeout', parseInt, 60)
+  .option('--retry-count <n>', 'Retry attempts for transient failures', parseInt, 0)
+
+  // Behavior options
+  .option('--recursive', 'Include nested files when directory path passed', false)
+  .option('--dry-run', 'Run checksum + existence checks only, no upload', false)
+  .option('--concurrency <n>', 'Parallel file processing count', parseInt, 3)
+
+  // Output options
+  .option('--json', 'Output structured JSON for scripting', false)
+  .option('--verbose', 'Enable debug logging', false)
+  .option('--list-platforms', 'Print available platforms and exit', false);
+
+/**
+ * Collect multiple option values into an array
+ */
+function collect(value: string, previous: string[]): string[] {
+  return previous.concat([value]);
+}
+
+/**
+ * Parse boolean option value
+ */
+function parseBoolean(value: string): boolean {
+  return value.toLowerCase() === 'true';
+}
+
+/**
+ * Parse integer option value
+ */
+function parseInt(value: string): number {
+  return Number.parseInt(value, 10);
+}
+
+/**
+ * Convert Commander options to our CliOptions format
+ */
+function convertOptions(opts: OptionValues, paths: string[]): CliOptions {
+  return resolveConfig({
+    baseUrl: opts.baseUrl,
+    username: opts.username,
+    password: opts.password,
+    platform: opts.platform,
+    paths,
+    uploadFiles: opts.uploadFile,
+    uploadDirs: opts.uploadDir,
+    globs: opts.glob,
+    checksum: opts.checksum,
+    cacheEnabled: opts.cacheEnabled,
+    cacheMaxMb: opts.cacheMaxMb,
+    cachePath: opts.cachePath,
+    authCacheEnabled: opts.authCacheEnabled,
+    authCachePath: opts.authCachePath,
+    authReauthSkewSeconds: opts.authReauthSkewSeconds,
+    requestTimeoutSeconds: opts.requestTimeoutSeconds,
+    retryCount: opts.retryCount,
+    recursive: opts.recursive,
+    dryRun: opts.dryRun,
+    concurrency: opts.concurrency,
+    json: opts.json,
+    verbose: opts.verbose,
+    listPlatforms: opts.listPlatforms,
+  });
+}
+
+/**
+ * Print planned actions based on configuration
+ */
+function printPlannedActions(config: CliOptions): void {
+  console.log('\n📋 Planned Actions:');
+  console.log('==================\n');
+
+  // Connection info
+  console.log(`🔗 Base URL: ${config.baseUrl || '(not set - will error)'}`);
+  console.log(`👤 Username: ${config.username || '(not set - will error)'}`);
+  console.log(
+    `🔑 Password: ${config.password ? '(provided)' : '(not set - will use cached token if available)'}`,
+  );
+
+  // Platform
+  if (config.platform) {
+    console.log(`🎮 Platform: ${config.platform}`);
+  } else if (config.listPlatforms) {
+    console.log('📋 Mode: List platforms');
+  } else {
+    console.log('🎮 Platform: (not set - will error for upload operations)');
+  }
+
+  // Input sources
+  console.log('\n📁 Input Sources:');
+  if (config.paths.length > 0) {
+    console.log(`  Positional paths (${config.paths.length}):`);
+    config.paths.forEach((p: string) => console.log(`    - ${p}`));
+  }
+  if (config.uploadFiles.length > 0) {
+    console.log(`  --upload-file (${config.uploadFiles.length}):`);
+    config.uploadFiles.forEach((p: string) => console.log(`    - ${p}`));
+  }
+  if (config.uploadDirs.length > 0) {
+    console.log(`  --upload-dir (${config.uploadDirs.length}):`);
+    config.uploadDirs.forEach((p: string) => console.log(`    - ${p}`));
+  }
+  if (config.globs.length > 0) {
+    console.log(`  --glob (${config.globs.length}):`);
+    config.globs.forEach((p: string) => console.log(`    - ${p}`));
+  }
+
+  if (
+    config.paths.length === 0 &&
+    config.uploadFiles.length === 0 &&
+    config.uploadDirs.length === 0 &&
+    config.globs.length === 0 &&
+    !config.listPlatforms
+  ) {
+    console.log('  (none - will error)');
+  }
+
+  // Checksum settings
+  console.log('\n🔐 Checksum Settings:');
+  console.log(`  Cache enabled: ${config.cacheEnabled}`);
+  console.log(`  Cache max MB: ${config.cacheMaxMb}`);
+  if (config.cachePath) {
+    console.log(`  Cache path: ${config.cachePath}`);
+  }
+  if (config.checksum.length > 0) {
+    console.log(`  Additional algorithms: ${config.checksum.join(', ')}`);
+  }
+
+  // Auth settings
+  console.log('\n🔒 Auth Settings:');
+  console.log(`  Auth cache enabled: ${config.authCacheEnabled}`);
+  if (config.authCachePath) {
+    console.log(`  Auth cache path: ${config.authCachePath}`);
+  }
+  console.log(`  Re-auth skew: ${config.authReauthSkewSeconds}s`);
+
+  // Request settings
+  console.log('\n🌐 Request Settings:');
+  console.log(`  Timeout: ${config.requestTimeoutSeconds}s`);
+  console.log(`  Retry count: ${config.retryCount}`);
+
+  // Behavior
+  console.log('\n⚙️  Behavior:');
+  console.log(`  Recursive: ${config.recursive}`);
+  console.log(`  Dry run: ${config.dryRun}`);
+  console.log(`  Concurrency: ${config.concurrency}`);
+
+  // Output
+  console.log('\n📤 Output:');
+  console.log(`  JSON mode: ${config.json}`);
+  console.log(`  Verbose: ${config.verbose}`);
+
+  console.log('\n==================\n');
+}
+
+/**
+ * Main entry point
+ */
+async function main(): Promise<void> {
+  program.parse();
+  const paths = program.args;
+  const opts = program.opts();
+  const config = convertOptions(opts, paths);
+
+  // Validate configuration
+  const errors = validateConfig(config);
+  if (errors.length > 0) {
+    console.error('❌ Configuration errors:');
+    errors.forEach((err) => console.error(`  - ${err}`));
+    process.exit(2);
+  }
+
+  // Print planned actions
+  printPlannedActions(config);
+
+  // TODO: Phase 2+ implementation
+  console.log('ℹ️  This is a stub CLI. Full implementation coming in later phases.\n');
+
+  // Simulate success for now
+  const summary: RunSummary = {
+    totalScanned: 0,
+    alreadyExisting: 0,
+    uploaded: 0,
+    failed: 0,
+    elapsedMs: 0,
+  };
+
+  if (config.json) {
+    console.log(JSON.stringify({ config, summary }, null, 2));
+  } else {
+    console.log('✅ CLI initialized successfully');
+    console.log(`   Base URL: ${config.baseUrl}`);
+    console.log(`   Username: ${config.username}`);
+  }
+}
+
+// Run main function
+main().catch((error) => {
+  console.error('❌ Fatal error:', error);
+  process.exit(1);
+});
