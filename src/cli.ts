@@ -531,22 +531,6 @@ async function handleUpload(config: CliOptions): Promise<void> {
       // Upload file
       const filename = file.absolutePath.split('/').pop()!;
 
-      // Check if file with same name already exists in RomM
-      console.log('   Checking if filename already exists in RomM...');
-      try {
-        const existingFiles = await client.getFilesByFilename(filename);
-        if (existingFiles.length > 0) {
-          console.log(`   ⏭️  Already exists by filename: ${filename}`);
-          results.push({ file, status: 'skipped_exists', romName: existingFiles[0].name });
-          continue;
-        }
-      } catch (error) {
-        console.warn(
-          `   ⚠️  Could not check existing files: ${error instanceof Error ? error.message : 'Unknown error'}`,
-        );
-        // Continue with upload anyway
-      }
-
       console.log(`   Uploading...`);
 
       await client.uploadRom({

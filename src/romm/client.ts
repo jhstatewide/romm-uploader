@@ -15,6 +15,7 @@ export interface RommClientOptions {
   authReauthSkewSeconds: number;
   requestTimeoutSeconds: number;
   retryCount: number;
+  dryRun?: boolean;
 }
 
 interface TokenResponse {
@@ -387,8 +388,9 @@ export class RommClient {
     filePath: string;
     platformId: number;
     filename: string;
+    dryRun?: boolean;
   }): Promise<void> {
-    const { filePath, platformId, filename } = options;
+    const { filePath, platformId, filename, dryRun = false } = options;
 
     // Ensure we're authenticated
     if (!this._accessToken) {
@@ -403,6 +405,34 @@ export class RommClient {
 
     // Get checksums before creating form data
     const checksums = await computeChecksums(filePath, ['crc32', 'md5', 'sha1']);
+
+    // Check for pre-existing duplicates by checksum to provide immediate user-friendly error
+    if (!dryRun) {
+      try {
+        const existingFiles = await this.getFilesByFilename(filename);
+        const duplicateMatches = existingFiles.filter(
+          (f) =>
+            f.crcHash === checksums.crc32 ||
+            f.md5Hash === checksums.md5 ||
+            f.sha1Hash === checksums.sha1,
+        );
+
+        if (duplicateMatches.length > 0) {
+          // Build a friendly error message listing matched file names
+          const duplicateNames = duplicateMatches.map((f) => f.fileName).join(', ');
+          throw new Error(
+            `❌ File with the same checksum already exists in RomM: ${duplicateNames}`,
+          );
+        }
+      } catch (error) {
+        // If lookup fails, proceed to attempt upload; we don't want to block entire operation on a single API failure
+        if (!(error instanceof Error && error.message.includes('404'))) {
+          console.warn(
+            `⚠️  Warning: Duplicate check failed but proceeding with upload. Details: ${error instanceof Error ? error.message : 'unknown error'}`,
+          );
+        }
+      }
+    }
 
     // Read file as buffer
     const { readFile } = await import('fs/promises');
