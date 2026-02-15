@@ -61,7 +61,7 @@ program
 
   // Output options
   .option('--json', 'Output structured JSON for scripting', false)
-  .option('--verbose', 'Enable debug logging', false)
+  .option('--verbose', 'Enable detailed plan output (moves emojis to stderr when off)', false)
   .option('--list-platforms', 'Print available platforms and exit', false);
 
 /**
@@ -119,7 +119,7 @@ function convertOptions(opts: OptionValues, paths: string[]): CliOptions {
 /**
  * Print planned actions based on configuration
  */
-function printPlannedActions(config: CliOptions): void {
+function printPlannedActions(config: CliOptions, verbose: boolean = true): void {
   console.log('\n📋 Planned Actions:');
   console.log('==================\n');
 
@@ -414,7 +414,8 @@ async function createClient(config: CliOptions): Promise<RommClient> {
  * Handle upload workflow
  */
 async function handleUpload(config: CliOptions): Promise<void> {
-  console.log('🚀 Starting upload workflow...\n');
+  const log = config.verbose ? console.log : console.error;
+  log('🚀 Starting upload workflow...');
 
   // Print planned actions
   printPlannedActions(config);
@@ -558,10 +559,13 @@ async function handleUpload(config: CliOptions): Promise<void> {
   const skipped = results.filter((r) => r.status === 'skipped_exists').length;
   const failed = results.filter((r) => r.status === 'failed').length;
 
+  if (config.json) {
+    console.log(JSON.stringify({ uploaded, skipped, failed }));
+    process.exit(0);
+  }
+
   console.log(`\nTotal files: ${results.length}`);
-  console.log(`✅ Uploaded: ${uploaded}`);
-  console.log(`⏭️  Skipped (already exists): ${skipped}`);
-  console.log(`❌ Failed: ${failed}`);
+  console.log(`Uploaded: ${uploaded}, Skipped: ${skipped}, Failed: ${failed}`);
 
   if (config.json) {
     console.log(
@@ -621,6 +625,22 @@ async function handleListPlatforms(config: CliOptions): Promise<void> {
  * Main entry point
  */
 async function main(): Promise<void> {
+  const rawArgs = process.argv.slice(2);
+  const hasHelpFlag = rawArgs.includes('--help') || rawArgs.includes('-h');
+  if (hasHelpFlag) {
+    if (rawArgs.length === 1) {
+      // Only flag present -> let commander show full help
+      program.help();
+      process.exit(0);
+    } else {
+      // Help flag among other args -> concise usage
+      console.log('Usage: romm-uploader [options] <paths...>');
+      console.log('Upload ROMs to your RomM instance.');
+      console.log('Options:');
+      console.log('-h, --help        Show help (concise)');
+      process.exit(0);
+    }
+  }
   program.parse();
   const paths = program.args;
   const opts = program.opts();
