@@ -1,0 +1,23 @@
+# Test RomM Server - Local files that should NOT be committed
+# Add your API keys to .env, not here!
+
+# Environment variables (contains secrets)
+.env
+
+# RomM library files (ROMs, saves, etc.)
+library/
+assets/
+config/
+
+# Database and cache data
+.cache/
+*.log
+
+# Docker volumes (if accidentally created here)
+mysql_data/
+romm_resources/
+romm_redis_data/
+
+# OS files
+.DS_Store
+Thumbs.db

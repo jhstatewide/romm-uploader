@@ -7,6 +7,8 @@
 import { Command, OptionValues } from 'commander';
 import { resolveConfig, validateConfig } from './config.js';
 import { CliOptions, RunSummary } from './types.js';
+import { RommClient } from './romm/client.js';
+import { Reporter } from './output/reporter.js';
 
 const program = new Command();
 
@@ -202,6 +204,38 @@ function printPlannedActions(config: CliOptions): void {
 }
 
 /**
+ * Handle --list-platforms command
+ */
+async function handleListPlatforms(config: CliOptions): Promise<void> {
+  const reporter = new Reporter({ json: config.json, verbose: config.verbose });
+
+  if (!config.password) {
+    console.error('❌ Password required. Use --password or ROMM_PASSWORD env var.');
+    process.exit(2);
+  }
+
+  const client = new RommClient({
+    baseUrl: config.baseUrl,
+    username: config.username,
+    password: config.password,
+    authCacheEnabled: config.authCacheEnabled,
+    authCachePath: config.authCachePath,
+    authReauthSkewSeconds: config.authReauthSkewSeconds,
+    requestTimeoutSeconds: config.requestTimeoutSeconds,
+    retryCount: config.retryCount,
+  });
+
+  try {
+    await client.authenticate();
+    const platforms = await client.getPlatforms();
+    reporter.reportPlatforms(platforms);
+  } catch (error) {
+    console.error('❌ Failed to list platforms:', error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+}
+
+/**
  * Main entry point
  */
 async function main(): Promise<void> {
@@ -218,11 +252,23 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
+  // Handle --list-platforms (no password validation needed here, handled in function)
+  if (config.listPlatforms) {
+    await handleListPlatforms(config);
+    process.exit(0);
+  }
+
+  // For other operations, password is required
+  if (!config.password) {
+    console.error('❌ Password required. Use --password or ROMM_PASSWORD env var.');
+    process.exit(2);
+  }
+
   // Print planned actions
   printPlannedActions(config);
 
   // TODO: Phase 2+ implementation
-  console.log('ℹ️  This is a stub CLI. Full implementation coming in later phases.\n');
+  console.log('ℹ️  Upload functionality coming in later phases.\n');
 
   // Simulate success for now
   const summary: RunSummary = {
