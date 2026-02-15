@@ -158,3 +158,21 @@ Copy `.env.example` to `.env` to add your own API keys for metadata providers.
 - If serena doesn't work, prefer tilth tools. 
 - The built in edit tool doesn't work very well, that's why we should avoid it.
 - If you aren't sure about something, research with the searxng web search or the context7 tool. Both are invaluable.
+
+## ROMM Integrated Documentation
+API Reference
+RomM provides a comprehensive REST API that allows you to programmatically interact with your RomM instance. Most API endpoints are authenticated and follow RESTful conventions.
+
+Interactive Documentation
+RomM automatically generates interactive API documentation using OpenAPI (Swagger). You can access the interactive API docs directly from your running instance:
+
+Swagger UI: Available at http://your-instance:3000/api/docs
+ReDoc: Available at http://your-instance:3000/api/redoc
+
+These interactive docs allow you to:
+
+* Browse all available endpoints
+* View request/response schemas
+* Test API calls directly from your browser
+* Understand authentication requirements
+* Download the OpenAPI specification

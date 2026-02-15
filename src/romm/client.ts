@@ -438,19 +438,18 @@ export class RommClient {
     const { readFile } = await import('fs/promises');
     const fileData = await readFile(filePath);
 
-    // Create multipart form data
+    // Create multipart form data with correct format
     const boundary = `----FormBoundary${Date.now()}`;
-    const formData = [
+    const partHeaders = [
       `--${boundary}`,
-      `Content-Disposition: form-data; name="${filename}"; filename="${filename}"`,
+      `Content-Disposition: form-data; name="file"; filename="${filename}"`,
       'Content-Type: application/octet-stream',
       '',
       '',
     ].join('\r\n');
 
     const endBoundary = `\r\n--${boundary}--\r\n`;
-
-    const body = Buffer.concat([Buffer.from(formData), fileData, Buffer.from(endBoundary)]);
+    const body = Buffer.concat([Buffer.from(partHeaders), fileData, Buffer.from(endBoundary)]);
 
     const url = this._getUrl('/roms');
 
@@ -459,9 +458,6 @@ export class RommClient {
       Authorization: `Bearer ${this._accessToken}`,
       'X-Upload-Platform': String(platformId),
       'X-Upload-Filename': filename,
-      'X-Upload-Hash-CRC32': checksums.crc32,
-      'X-Upload-Hash-MD5': checksums.md5,
-      'X-Upload-Hash-SHA1': checksums.sha1,
     };
 
     // Add CSRF token if available
