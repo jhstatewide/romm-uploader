@@ -6,7 +6,7 @@
 
 import { Command, OptionValues } from 'commander';
 import { resolveConfig, validateConfig } from './config.js';
-import { CliOptions, RunSummary, FileInfo, ChecksumData } from './types.js';
+import { CliOptions, FileInfo, ChecksumData } from './types.js';
 import { RommClient } from './romm/client.js';
 import { Reporter } from './output/reporter.js';
 import { discoverFiles } from './files/discover-files.js';
@@ -210,7 +210,7 @@ function printPlannedActions(config: CliOptions): void {
  * Handle --dry-run command
  */
 async function handleDryRun(config: CliOptions): Promise<void> {
-  console.log('🔍 Dry Run Mode - Discovering files and computing checksums...\n');
+  console.log('🔍 Dry Run Mode - Discovering files, computing checksums, checking existence...\n');
 
   // Discover files
   const files = await discoverFiles({
@@ -228,32 +228,53 @@ async function handleDryRun(config: CliOptions): Promise<void> {
 
   console.log(`📁 Discovered ${files.length} file(s):\n`);
 
+  // Check if we need to check existence in RomM
+  const checkExistence = config.baseUrl && config.username && config.password;
+  let client: RommClient | undefined;
+
+  if (checkExistence) {
+    client = await createClient(config);
+    try {
+      await client.authenticate();
+      console.log(`🔗 Connected to ${config.baseUrl}\n`);
+    } catch (error) {
+      console.warn(
+        `⚠️  Could not connect to RomM: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      );
+      console.warn('   Existence checking will be skipped.\n');
+    }
+  }
+
   // Compute checksums with cache support
-  const results: Array<{ file: FileInfo; checksums: ChecksumData; cached: boolean }> = [];
+  const results: Array<{
+    file: FileInfo;
+    checksums: ChecksumData;
+    cached: boolean;
+    exists?: boolean;
+    romName?: string;
+  }> = [];
 
   for (const file of files) {
     // Check cache first
-    const cachedChecksums = await getCachedChecksum(
-      file.absolutePath,
-      file.size,
-      file.mtime,
-      {
-        enabled: config.cacheEnabled,
-        maxMb: config.cacheMaxMb,
-        cachePath: config.cachePath,
-      },
-    );
+    const cachedChecksums = await getCachedChecksum(file.absolutePath, file.size, file.mtime, {
+      enabled: config.cacheEnabled,
+      maxMb: config.cacheMaxMb,
+      cachePath: config.cachePath,
+    });
+
+    let checksums: ChecksumData;
+    let fromCache = false;
 
     if (cachedChecksums) {
-      results.push({ file, checksums: cachedChecksums, cached: true });
+      checksums = cachedChecksums;
+      fromCache = true;
       if (config.verbose) {
         console.log(`  💾 Cached: ${file.absolutePath}`);
       }
     } else {
       // Compute checksums
       try {
-        const checksums = await computeChecksums(file.absolutePath, []);
-        results.push({ file, checksums, cached: false });
+        checksums = await computeChecksums(file.absolutePath, []);
 
         // Cache the result
         await setCachedChecksum(
@@ -274,9 +295,35 @@ async function handleDryRun(config: CliOptions): Promise<void> {
           console.log(`  ✅ Computed: ${file.absolutePath}`);
         }
       } catch (error) {
-        console.error(`  ❌ Error: ${file.absolutePath} - ${error instanceof Error ? error.message : 'Unknown error'}`);
+        console.error(
+          `  ❌ Error: ${file.absolutePath} - ${error instanceof Error ? error.message : 'Unknown error'}`,
+        );
+        continue;
       }
     }
+
+    // Check existence in RomM
+    let exists: boolean | undefined;
+    let romName: string | undefined;
+
+    if (client) {
+      try {
+        const lookup = await client.lookupRomByHash({
+          crc32: checksums.crc32,
+          md5: checksums.md5,
+          sha1: checksums.sha1,
+        });
+
+        exists = lookup.exists;
+        if (lookup.exists && lookup.rom) {
+          romName = lookup.rom.name;
+        }
+      } catch {
+        // Ignore lookup errors
+      }
+    }
+
+    results.push({ file, checksums, cached: fromCache, exists, romName });
   }
 
   // Print results
@@ -291,11 +338,15 @@ async function handleDryRun(config: CliOptions): Promise<void> {
             size: r.file.size,
             cached: r.cached,
             checksums: r.checksums,
+            exists: r.exists,
+            romName: r.romName,
           })),
           summary: {
             total: results.length,
             fromCache: results.filter((r) => r.cached).length,
             computed: results.filter((r) => !r.cached).length,
+            existing: results.filter((r) => r.exists).length,
+            new: results.filter((r) => r.exists === false).length,
           },
         },
         null,
@@ -303,36 +354,45 @@ async function handleDryRun(config: CliOptions): Promise<void> {
       ),
     );
   } else {
-    for (const { file, checksums, cached } of results) {
+    for (const { file, checksums, cached, exists, romName } of results) {
       console.log(`📄 ${file.absolutePath}`);
       console.log(`   Size: ${(file.size / 1024 / 1024).toFixed(2)} MB`);
       console.log(`   CRC32: ${checksums.crc32}`);
       console.log(`   MD5: ${checksums.md5}`);
       console.log(`   SHA1: ${checksums.sha1}`);
       console.log(`   Source: ${cached ? '💾 Cache' : '🔐 Computed'}`);
+
+      if (exists !== undefined) {
+        if (exists) {
+          console.log(`   Status: ⏭️  Already exists${romName ? ` (${romName})` : ''}`);
+        } else {
+          console.log(`   Status: ✅ New file (ready to upload)`);
+        }
+      }
+
       console.log('');
     }
 
     const cached = results.filter((r) => r.cached).length;
     const computed = results.filter((r) => !r.cached).length;
+    const existing = results.filter((r) => r.exists).length;
+    const newFiles = results.filter((r) => r.exists === false).length;
 
     console.log(`\n📈 Summary: ${results.length} files total`);
     console.log(`   From cache: ${cached}`);
     console.log(`   Computed: ${computed}`);
+
+    if (checkExistence) {
+      console.log(`   Already in RomM: ${existing}`);
+      console.log(`   New files: ${newFiles}`);
+    }
   }
 }
 
 /**
- * Handle --list-platforms command
+ * Create and initialize RomM client
  */
-async function handleListPlatforms(config: CliOptions): Promise<void> {
-  const reporter = new Reporter({ json: config.json, verbose: config.verbose });
-
-  if (!config.password) {
-    console.error('❌ Password required. Use --password or ROMM_PASSWORD env var.');
-    process.exit(2);
-  }
-
+async function createClient(config: CliOptions): Promise<RommClient> {
   const client = new RommClient({
     baseUrl: config.baseUrl,
     username: config.username,
@@ -343,6 +403,225 @@ async function handleListPlatforms(config: CliOptions): Promise<void> {
     requestTimeoutSeconds: config.requestTimeoutSeconds,
     retryCount: config.retryCount,
   });
+
+  // Initialize to load cached token
+  await client.initialize();
+
+  return client;
+}
+
+/**
+ * Handle upload workflow
+ */
+async function handleUpload(config: CliOptions): Promise<void> {
+  console.log('🚀 Starting upload workflow...\n');
+
+  // Print planned actions
+  printPlannedActions(config);
+
+  // Initialize client
+  const client = await createClient(config);
+
+  try {
+    await client.authenticate();
+    console.log(`🔗 Connected to ${config.baseUrl}\n`);
+  } catch (error) {
+    console.error('❌ Failed to connect:', error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+
+  // Resolve platform
+  let platformId: number;
+  try {
+    platformId = await client.resolvePlatform(config.platform!);
+    console.log(`🎮 Platform: ${config.platform} (ID: ${platformId})\n`);
+  } catch (error) {
+    console.error('❌ Failed to resolve platform:', error instanceof Error ? error.message : error);
+    process.exit(2);
+  }
+
+  // Discover files
+  console.log('📁 Discovering files...');
+  const files = await discoverFiles({
+    paths: config.paths,
+    uploadFiles: config.uploadFiles,
+    uploadDirs: config.uploadDirs,
+    globs: config.globs,
+    recursive: config.recursive,
+  });
+
+  if (files.length === 0) {
+    console.log('\nℹ️  No files found to process.');
+    process.exit(0);
+  }
+
+  console.log(`   Found ${files.length} file(s)\n`);
+
+  // Process files
+  const results: Array<{
+    file: (typeof files)[0];
+    status: 'skipped_exists' | 'uploaded' | 'failed';
+    error?: string;
+    romName?: string;
+  }> = [];
+
+  const uploadedChecksums = new Set<string>(); // Track uploaded checksums to prevent duplicates
+
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const progress = `[${i + 1}/${files.length}]`;
+
+    console.log(`${progress} Processing: ${file.absolutePath}`);
+
+    try {
+      // Get checksums (from cache or compute)
+      let checksums = await getCachedChecksum(file.absolutePath, file.size, file.mtime, {
+        enabled: config.cacheEnabled,
+        maxMb: config.cacheMaxMb,
+        cachePath: config.cachePath,
+      });
+
+      if (!checksums) {
+        if (config.verbose) {
+          console.log('   Computing checksums...');
+        }
+        checksums = await computeChecksums(file.absolutePath, []);
+
+        await setCachedChecksum(
+          {
+            path: file.absolutePath,
+            size: file.size,
+            mtime: file.mtime,
+            checksums,
+          },
+          {
+            enabled: config.cacheEnabled,
+            maxMb: config.cacheMaxMb,
+            cachePath: config.cachePath,
+          },
+        );
+      }
+
+      // Check for duplicate in this run
+      const checksumKey = checksums.sha1;
+      if (uploadedChecksums.has(checksumKey)) {
+        console.log('   ⏭️  Skipped (duplicate in this run)');
+        results.push({ file, status: 'skipped_exists' });
+        continue;
+      }
+
+      // Check existence in RomM
+      if (config.verbose) {
+        console.log('   Checking existence in RomM...');
+      }
+
+      const lookup = await client.lookupRomByHash({
+        crc32: checksums.crc32,
+        md5: checksums.md5,
+        sha1: checksums.sha1,
+      });
+
+      if (lookup.exists) {
+        console.log(`   ⏭️  Already exists: ${lookup.rom?.name ?? 'Unknown ROM'}`);
+        results.push({ file, status: 'skipped_exists', romName: lookup.rom?.name });
+        uploadedChecksums.add(checksumKey);
+        continue;
+      }
+
+      // Upload file
+      const filename = file.absolutePath.split('/').pop()!;
+
+      // Check if file with same name already exists in RomM
+      console.log('   Checking if filename already exists in RomM...');
+      try {
+        const existingFiles = await client.getFilesByFilename(filename);
+        if (existingFiles.length > 0) {
+          console.log(`   ⏭️  Already exists by filename: ${filename}`);
+          results.push({ file, status: 'skipped_exists', romName: existingFiles[0].name });
+          continue;
+        }
+      } catch (error) {
+        console.warn(
+          `   ⚠️  Could not check existing files: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        );
+        // Continue with upload anyway
+      }
+
+      console.log(`   Uploading...`);
+
+      await client.uploadRom({
+        filePath: file.absolutePath,
+        platformId,
+        filename,
+      });
+
+      console.log('   ✅ Uploaded successfully');
+      results.push({ file, status: 'uploaded' });
+      uploadedChecksums.add(checksumKey);
+    } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      console.log(`   ❌ Failed: ${errorMsg}`);
+      results.push({ file, status: 'failed', error: errorMsg });
+    }
+  }
+
+  // Print summary
+  console.log('\n' + '='.repeat(50));
+  console.log('📊 Upload Summary');
+  console.log('='.repeat(50));
+
+  const uploaded = results.filter((r) => r.status === 'uploaded').length;
+  const skipped = results.filter((r) => r.status === 'skipped_exists').length;
+  const failed = results.filter((r) => r.status === 'failed').length;
+
+  console.log(`\nTotal files: ${results.length}`);
+  console.log(`✅ Uploaded: ${uploaded}`);
+  console.log(`⏭️  Skipped (already exists): ${skipped}`);
+  console.log(`❌ Failed: ${failed}`);
+
+  if (config.json) {
+    console.log(
+      '\n' +
+        JSON.stringify(
+          {
+            summary: {
+              total: results.length,
+              uploaded,
+              skipped,
+              failed,
+            },
+            files: results.map((r) => ({
+              path: r.file.absolutePath,
+              status: r.status,
+              error: r.error,
+              romName: r.romName,
+            })),
+          },
+          null,
+          2,
+        ),
+    );
+  }
+
+  if (failed > 0) {
+    process.exit(1);
+  }
+}
+
+/**
+ * Handle --list-platforms command
+ */
+async function handleListPlatforms(config: CliOptions): Promise<void> {
+  const reporter = new Reporter({ json: config.json, verbose: config.verbose });
+
+  const client = await createClient(config);
+
+  // Check if we need to authenticate (no valid cached token)
+  if (!config.password) {
+    console.error('❌ Password required. Use --password or ROMM_PASSWORD env var.');
+    console.error('   (Cached tokens are not yet supported for this operation)');
+    process.exit(2);
+  }
 
   try {
     await client.authenticate();
@@ -381,7 +660,9 @@ async function main(): Promise<void> {
       config.globs.length > 0;
 
     if (!hasFiles) {
-      console.error('❌ No files specified. Provide paths, --upload-file, --upload-dir, or --glob.');
+      console.error(
+        '❌ No files specified. Provide paths, --upload-file, --upload-dir, or --glob.',
+      );
       process.exit(2);
     }
   }
@@ -398,34 +679,21 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  // For upload operations, password is required
+  // Validate upload-specific requirements
+  if (!config.platform) {
+    console.error('❌ --platform is required for upload operations.');
+    console.error('   Use --list-platforms to see available platforms.');
+    process.exit(2);
+  }
+
   if (!config.password) {
     console.error('❌ Password required. Use --password or ROMM_PASSWORD env var.');
     process.exit(2);
   }
 
-  // Print planned actions
-  printPlannedActions(config);
-
-  // TODO: Phase 3+ implementation (upload workflow)
-  console.log('ℹ️  Upload functionality coming in later phases.\n');
-
-  // Simulate success for now
-  const summary: RunSummary = {
-    totalScanned: 0,
-    alreadyExisting: 0,
-    uploaded: 0,
-    failed: 0,
-    elapsedMs: 0,
-  };
-
-  if (config.json) {
-    console.log(JSON.stringify({ config, summary }, null, 2));
-  } else {
-    console.log('✅ CLI initialized successfully');
-    console.log(`   Base URL: ${config.baseUrl}`);
-    console.log(`   Username: ${config.username}`);
-  }
+  // Handle upload
+  await handleUpload(config);
+  process.exit(0);
 }
 
 // Run main function
