@@ -152,3 +152,8 @@ Copy `.env.example` to `.env` to add your own API keys for metadata providers.
 ## Notes
 - Do not commit `.env` files
 - Run `npm run format` before committing
+
+## Important Operational Notes
+- Lean heavily on the Serena tools for exploring and editing the codebase
+- If serena doesn't work, prefer tilth tools. 
+- The built in edit tool doesn't work very well, that's why we should avoid it.
