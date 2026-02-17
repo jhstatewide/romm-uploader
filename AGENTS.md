@@ -154,9 +154,7 @@ Copy `.env.example` to `.env` to add your own API keys for metadata providers.
 - Run `npm run format` before committing
 
 ## Important Operational Notes
-- Lean heavily on the Serena tools for exploring and editing the codebase
-- If serena doesn't work, prefer tilth tools. 
-- The built in edit tool doesn't work very well, that's why we should avoid it.
+- The build in edit tool can be problematic. Use "tilth" to both explore, read and edit the codebase. It is very efficient and easy to use.
 - If you aren't sure about something, research with the searxng web search or the context7 tool. Both are invaluable.
 
 ## ROMM Integrated Documentation
