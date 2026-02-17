@@ -119,7 +119,7 @@ function convertOptions(opts: OptionValues, paths: string[]): CliOptions {
 /**
  * Print planned actions based on configuration
  */
-function printPlannedActions(config: CliOptions, verbose: boolean = true): void {
+function printPlannedActions(config: CliOptions, _verbose: boolean = true): void {
   console.log('\n📋 Planned Actions:');
   console.log('==================\n');
 
