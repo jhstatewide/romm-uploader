@@ -4,43 +4,43 @@
 
 import type { CliOptions } from '../types.js';
 
-export function printPlannedActions(config: CliOptions, _verbose: boolean = true): void {
-  console.log('\n📋 Planned Actions:');
-  console.log('==================\n');
+export function printPlannedActions(config: CliOptions): void {
+  process.stderr.write('\nplan:\n');
 
   // Connection info
-  console.log(`🔗 Base URL: ${config.baseUrl || '(not set - will error)'}`);
-  console.log(`👤 Username: ${config.username || '(not set - will error)'}`);
-  console.log(
-    `🔑 Password: ${config.password ? '(provided)' : '(not set - will use cached token if available)'}`,
+  process.stderr.write(`base_url=${config.baseUrl || '(not set)'}\n`);
+  process.stderr.write(`username=${config.username || '(not set)'}\n`);
+  process.stderr.write(
+    `Password: ${config.password ? '(provided)' : '(not set; cached token may be used if available)'}`,
   );
+  process.stderr.write('\n');
 
   // Platform
   if (config.platform) {
-    console.log(`🎮 Platform: ${config.platform}`);
+    process.stderr.write(`platform=${config.platform}\n`);
   } else if (config.listPlatforms) {
-    console.log('📋 Mode: List platforms');
+    process.stderr.write('mode=list-platforms\n');
   } else {
-    console.log('🎮 Platform: (not set - will error for upload operations)');
+    process.stderr.write('platform=(not set)\n');
   }
 
   // Input sources
-  console.log('\n📁 Input Sources:');
+  process.stderr.write('inputs:\n');
   if (config.paths.length > 0) {
-    console.log(`  Positional paths (${config.paths.length}):`);
-    config.paths.forEach((p: string) => console.log(`    - ${p}`));
+    process.stderr.write(`  paths=${config.paths.length}\n`);
+    config.paths.forEach((p: string) => process.stderr.write(`    ${p}\n`));
   }
   if (config.uploadFiles.length > 0) {
-    console.log(`  --upload-file (${config.uploadFiles.length}):`);
-    config.uploadFiles.forEach((p: string) => console.log(`    - ${p}`));
+    process.stderr.write(`  upload_file=${config.uploadFiles.length}\n`);
+    config.uploadFiles.forEach((p: string) => process.stderr.write(`    ${p}\n`));
   }
   if (config.uploadDirs.length > 0) {
-    console.log(`  --upload-dir (${config.uploadDirs.length}):`);
-    config.uploadDirs.forEach((p: string) => console.log(`    - ${p}`));
+    process.stderr.write(`  upload_dir=${config.uploadDirs.length}\n`);
+    config.uploadDirs.forEach((p: string) => process.stderr.write(`    ${p}\n`));
   }
   if (config.globs.length > 0) {
-    console.log(`  --glob (${config.globs.length}):`);
-    config.globs.forEach((p: string) => console.log(`    - ${p}`));
+    process.stderr.write(`  glob=${config.globs.length}\n`);
+    config.globs.forEach((p: string) => process.stderr.write(`    ${p}\n`));
   }
 
   if (
@@ -50,43 +50,41 @@ export function printPlannedActions(config: CliOptions, _verbose: boolean = true
     config.globs.length === 0 &&
     !config.listPlatforms
   ) {
-    console.log('  (none - will error)');
+    process.stderr.write('  (none)\n');
   }
 
   // Checksum settings
-  console.log('\n🔐 Checksum Settings:');
-  console.log(`  Cache enabled: ${config.cacheEnabled}`);
-  console.log(`  Cache max MB: ${config.cacheMaxMb}`);
+  process.stderr.write('checksum:\n');
+  process.stderr.write(`  cache_enabled=${config.cacheEnabled}\n`);
+  process.stderr.write(`  cache_max_mb=${config.cacheMaxMb}\n`);
   if (config.cachePath) {
-    console.log(`  Cache path: ${config.cachePath}`);
+    process.stderr.write(`  cache_path=${config.cachePath}\n`);
   }
   if (config.checksum.length > 0) {
-    console.log(`  Additional algorithms: ${config.checksum.join(', ')}`);
+    process.stderr.write(`  additional=${config.checksum.join(', ')}\n`);
   }
 
   // Auth settings
-  console.log('\n🔒 Auth Settings:');
-  console.log(`  Auth cache enabled: ${config.authCacheEnabled}`);
+  process.stderr.write('auth:\n');
+  process.stderr.write(`  cache_enabled=${config.authCacheEnabled}\n`);
   if (config.authCachePath) {
-    console.log(`  Auth cache path: ${config.authCachePath}`);
+    process.stderr.write(`  cache_path=${config.authCachePath}\n`);
   }
-  console.log(`  Re-auth skew: ${config.authReauthSkewSeconds}s`);
+  process.stderr.write(`  reauth_skew_seconds=${config.authReauthSkewSeconds}\n`);
 
   // Request settings
-  console.log('\n🌐 Request Settings:');
-  console.log(`  Timeout: ${config.requestTimeoutSeconds}s`);
-  console.log(`  Retry count: ${config.retryCount}`);
+  process.stderr.write('request:\n');
+  process.stderr.write(`  timeout_seconds=${config.requestTimeoutSeconds}\n`);
+  process.stderr.write(`  retry_count=${config.retryCount}\n`);
 
   // Behavior
-  console.log('\n⚙️  Behavior:');
-  console.log(`  Recursive: ${config.recursive}`);
-  console.log(`  Dry run: ${config.dryRun}`);
-  console.log(`  Concurrency: ${config.concurrency}`);
+  process.stderr.write('behavior:\n');
+  process.stderr.write(`  recursive=${config.recursive}\n`);
+  process.stderr.write(`  dry_run=${config.dryRun}\n`);
+  process.stderr.write(`  concurrency=${config.concurrency}\n`);
 
   // Output
-  console.log('\n📤 Output:');
-  console.log(`  JSON mode: ${config.json}`);
-  console.log(`  Verbose: ${config.verbose}`);
-
-  console.log('\n==================\n');
+  process.stderr.write('output:\n');
+  process.stderr.write(`  json=${config.json}\n`);
+  process.stderr.write(`  verbose=${config.verbose}\n`);
 }

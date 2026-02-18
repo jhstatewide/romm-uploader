@@ -22,7 +22,7 @@ export class Reporter {
    */
   reportDiscovery(fileCount: number): void {
     if (this.options.json) return;
-    console.log(`📁 Discovered ${fileCount} files`);
+    console.log(`discovered ${fileCount} files`);
   }
 
   /**
@@ -30,7 +30,7 @@ export class Reporter {
    */
   reportChecksum(filePath: string, algorithm: string): void {
     if (!this.options.verbose) return;
-    console.log(`  🔐 ${algorithm}: ${filePath}`);
+    console.log(`checksum ${algorithm} ${filePath}`);
   }
 
   /**
@@ -39,15 +39,7 @@ export class Reporter {
   reportFileResult(result: FileResult): void {
     if (this.options.json) return;
 
-    const icons: Record<string, string> = {
-      uploaded: '✅',
-      skipped_exists: '⏭️',
-      failed: '❌',
-      pending: '⏳',
-    };
-
-    const icon = icons[result.status] || '❓';
-    console.log(`${icon} ${result.path}`);
+    console.log(`${result.status}\t${result.path}`);
 
     if (result.error) {
       console.log(`   Error: ${result.error}`);
@@ -63,12 +55,12 @@ export class Reporter {
       return;
     }
 
-    console.log('\n📊 Summary:');
-    console.log(`  Total scanned: ${summary.totalScanned}`);
-    console.log(`  Already existing: ${summary.alreadyExisting}`);
-    console.log(`  Uploaded: ${summary.uploaded}`);
-    console.log(`  Failed: ${summary.failed}`);
-    console.log(`  Elapsed: ${(summary.elapsedMs / 1000).toFixed(2)}s`);
+    console.log('summary');
+    console.log(`total_scanned=${summary.totalScanned}`);
+    console.log(`already_existing=${summary.alreadyExisting}`);
+    console.log(`uploaded=${summary.uploaded}`);
+    console.log(`failed=${summary.failed}`);
+    console.log(`elapsed_seconds=${(summary.elapsedMs / 1000).toFixed(2)}`);
   }
 
   /**
@@ -80,11 +72,9 @@ export class Reporter {
       return;
     }
 
-    console.log('\n📋 Available Platforms:');
-    console.log('ID'.padEnd(6) + 'Slug'.padEnd(20) + 'Name');
-    console.log('-'.repeat(50));
+    console.log('id\tslug\tname');
     platforms.forEach((p) => {
-      console.log(`${String(p.id).padEnd(6)}${p.slug.padEnd(20)}${p.name}`);
+      console.log(`${p.id}\t${p.slug}\t${p.name}`);
     });
   }
 }
