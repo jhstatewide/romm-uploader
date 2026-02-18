@@ -3,8 +3,8 @@
  * API wrapper for auth, search, upload, retries, errors
  */
 
-import { AuthTokenCache, Platform, RomLookupResult } from '../types.js';
-import { getCachedToken, setCachedToken, clearCachedToken } from './auth-cache.js';
+import { Platform, RomLookupResult } from '../types.js';
+import { RommSession } from './client-session.js';
 import { fetchWithRetry } from './client-http.js';
 import {
   mapFilesByFilename,
@@ -12,7 +12,7 @@ import {
   mapPlatforms,
   resolvePlatformId,
 } from './client-mappers.js';
-import { RommFilesResponse, RommPlatformResponse, RommRomResponse, TokenResponse } from './client-types.js';
+import { RommFilesResponse, RommPlatformResponse, RommRomResponse } from './client-types.js';
 import {
   computeUploadChecksums,
   createUploadFormData,
@@ -34,31 +34,21 @@ export interface RommClientOptions {
 
 export class RommClient {
   private _options: RommClientOptions;
-  private _tokenCache?: AuthTokenCache;
-  private _accessToken?: string;
-  private _authAttempted = false;
+  private _session: RommSession;
 
   constructor(options: RommClientOptions) {
     this._options = options;
-    this._tokenCache = undefined;
+    this._session = new RommSession(options, {
+      fetchWithRetry: this._fetchWithRetry.bind(this),
+      getUrl: this._getUrl.bind(this),
+    });
   }
 
   /**
    * Initialize client - check for cached token
    */
   async initialize(): Promise<void> {
-    if (!this._options.authCacheEnabled) return;
-
-    const cached = await getCachedToken(this._options.baseUrl, this._options.username, {
-      enabled: this._options.authCacheEnabled,
-      cachePath: this._options.authCachePath,
-      reauthSkewSeconds: this._options.authReauthSkewSeconds,
-    });
-
-    if (cached) {
-      this._tokenCache = cached;
-      this._accessToken = cached.accessToken;
-    }
+    await this._session.initialize();
   }
 
   /**
@@ -85,100 +75,14 @@ export class RommClient {
    * Make an authenticated API request
    */
   private async _fetch(path: string, options: RequestInit = {}): Promise<Response> {
-    if (!this._accessToken) {
-      await this.authenticate();
-    }
-
-    const url = this._getUrl(path);
-    const headers = {
-      ...options.headers,
-      Authorization: `Bearer ${this._accessToken}`,
-    };
-
-    const response = await this._fetchWithRetry(url, { ...options, headers });
-
-    if (response.status === 401 && !this._authAttempted) {
-      this._authAttempted = true;
-      this._accessToken = undefined;
-
-      await clearCachedToken(this._options.baseUrl, this._options.username, {
-        enabled: this._options.authCacheEnabled,
-        cachePath: this._options.authCachePath,
-        reauthSkewSeconds: this._options.authReauthSkewSeconds,
-      });
-
-      await this.authenticate();
-
-      return this._fetchWithRetry(url, {
-        ...options,
-        headers: {
-          ...options.headers,
-          Authorization: `Bearer ${this._accessToken}`,
-        },
-      });
-    }
-
-    this._authAttempted = false;
-    return response;
+    return this._session.fetch(path, options);
   }
 
   /**
    * Authenticate with ROMM
    */
   async authenticate(): Promise<void> {
-    if (!this._options.password) {
-      throw new Error('Password required for authentication');
-    }
-
-    const url = this._getUrl('/token');
-    const body = new URLSearchParams({
-      grant_type: 'password',
-      username: this._options.username,
-      password: this._options.password,
-      scope: 'roms.read roms.write platforms.read',
-    });
-
-    try {
-      const response = await this._fetchWithRetry(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body,
-      });
-
-      if (!response.ok) {
-        const error = await response.text();
-        throw new Error(`Authentication failed: ${response.status} ${error}`);
-      }
-
-      const data = (await response.json()) as TokenResponse;
-      this._accessToken = data.access_token;
-
-      if (this._options.authCacheEnabled) {
-        this._tokenCache = {
-          accessToken: data.access_token,
-          tokenType: data.token_type,
-          expiresAtEpochMs: Date.now() + data.expires * 1000,
-          issuedAtEpochMs: Date.now(),
-        };
-
-        await setCachedToken(this._options.baseUrl, this._options.username, this._tokenCache, {
-          enabled: this._options.authCacheEnabled,
-          cachePath: this._options.authCachePath,
-          reauthSkewSeconds: this._options.authReauthSkewSeconds,
-        });
-      }
-    } catch (error) {
-      if (error instanceof Error) {
-        if (error.name === 'TypeError' && error.message.includes('fetch failed')) {
-          throw new Error(
-            `Cannot connect to ${this._options.baseUrl}. Is the RomM server running?`,
-          );
-        }
-      }
-      throw error;
-    }
+    await this._session.authenticate();
   }
 
   /**
@@ -240,7 +144,7 @@ export class RommClient {
       const response = await this._fetchWithRetry(this._getUrl('/platforms'), {
         method: 'GET',
         headers: {
-          Authorization: `Bearer ${this._accessToken}`,
+          Authorization: `Bearer ${this._session.accessToken}`,
         },
       });
 
@@ -268,9 +172,7 @@ export class RommClient {
   }): Promise<void> {
     const { filePath, platformId, filename, dryRun = false } = options;
 
-    if (!this._accessToken) {
-      await this.authenticate();
-    }
+    const accessToken = await this._session.ensureAuthenticated();
 
     const csrfToken = await this._fetchCsrfToken();
     const checksums = await computeUploadChecksums(filePath);
@@ -307,7 +209,7 @@ export class RommClient {
 
     const fileData = await readUploadFile(filePath);
     const body = createUploadFormData(fileData, filename, platformId);
-    const headers = createUploadHeaders(this._accessToken!, platformId, filename, csrfToken);
+    const headers = createUploadHeaders(accessToken, platformId, filename, csrfToken);
 
     const response = await this._fetchWithRetry(this._getUrl('/roms'), {
       method: 'POST',
@@ -337,9 +239,7 @@ export class RommClient {
       sha1Hash?: string;
     }>
   > {
-    if (!this._accessToken) {
-      await this.authenticate();
-    }
+    await this._session.ensureAuthenticated();
 
     const params = new URLSearchParams();
     params.set('filename', filename);

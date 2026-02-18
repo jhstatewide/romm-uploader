@@ -119,6 +119,47 @@ describe('RommClient uploadRom', () => {
     expect(callCount).toBe(2);
   });
 
+  it('should re-authenticate once on 401 and retry request', async () => {
+    (global.fetch as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          access_token: 'token-1',
+          expires: 3600,
+          token_type: 'Bearer',
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        json: async () => ({}),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          access_token: 'token-2',
+          expires: 3600,
+          token_type: 'Bearer',
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => [],
+      });
+
+    const platforms = await client.getPlatforms();
+
+    expect(platforms).toEqual([]);
+    expect((global.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(4);
+
+    const firstPlatformsCall = (global.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[1];
+    const secondPlatformsCall = (global.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[3];
+
+    expect(firstPlatformsCall[1].headers.Authorization).toBe('Bearer token-1');
+    expect(secondPlatformsCall[1].headers.Authorization).toBe('Bearer token-2');
+  });
+
   it('should detect duplicate files by checksum', async () => {
     (global.fetch as unknown as ReturnType<typeof vi.fn>)
       .mockResolvedValueOnce({

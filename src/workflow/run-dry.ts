@@ -1,9 +1,8 @@
-import { getCachedChecksum, setCachedChecksum } from '../cache/checksum-cache.js';
-import { computeChecksums } from '../checksum/compute-checksum.js';
-import { discoverFiles } from '../files/discover-files.js';
 import { ChecksumData, CliOptions, FileInfo } from '../types.js';
 import { createClient } from './create-client.js';
+import { discoverInputFiles } from './discover-input.js';
 import { isHuman, isVerbose, writeStderr, writeStdout } from './io.js';
+import { resolveChecksumsForFile } from './resolve-checksums.js';
 
 function statusLabel(exists: boolean | undefined): string {
   if (exists === true) return 'existing';
@@ -19,13 +18,7 @@ export async function runDryMode(config: CliOptions): Promise<number> {
     writeStderr('info: dry-run start');
   }
 
-  const files = await discoverFiles({
-    paths: config.paths,
-    uploadFiles: config.uploadFiles,
-    uploadDirs: config.uploadDirs,
-    globs: config.globs,
-    recursive: config.recursive,
-  });
+  const files = await discoverInputFiles(config);
 
   if (files.length === 0) {
     if (config.json) {
@@ -69,49 +62,23 @@ export async function runDryMode(config: CliOptions): Promise<number> {
   }> = [];
 
   for (const file of files) {
-    const cachedChecksums = await getCachedChecksum(file.absolutePath, file.size, file.mtime, {
-      enabled: config.cacheEnabled,
-      maxMb: config.cacheMaxMb,
-      cachePath: config.cachePath,
-    });
-
     let checksums: ChecksumData;
-    let fromCache = false;
+    let fromCache: boolean;
+    try {
+      const resolved = await resolveChecksumsForFile(config, file);
+      checksums = resolved.checksums;
+      fromCache = resolved.cached;
 
-    if (cachedChecksums) {
-      checksums = cachedChecksums;
-      fromCache = true;
       if (isVerbose(config)) {
-        writeStderr(`debug: cached ${file.absolutePath}`);
+        writeStderr(`debug: ${fromCache ? 'cached' : 'computed'} ${file.absolutePath}`);
       }
-    } else {
-      try {
-        checksums = await computeChecksums(file.absolutePath, []);
-        await setCachedChecksum(
-          {
-            path: file.absolutePath,
-            size: file.size,
-            mtime: file.mtime,
-            checksums,
-          },
-          {
-            enabled: config.cacheEnabled,
-            maxMb: config.cacheMaxMb,
-            cachePath: config.cachePath,
-          },
+    } catch (error) {
+      if (isHuman(config)) {
+        writeStderr(
+          `error: checksum failed ${file.absolutePath}: ${error instanceof Error ? error.message : 'unknown error'}`,
         );
-
-        if (isVerbose(config)) {
-          writeStderr(`debug: computed ${file.absolutePath}`);
-        }
-      } catch (error) {
-        if (isHuman(config)) {
-          writeStderr(
-            `error: checksum failed ${file.absolutePath}: ${error instanceof Error ? error.message : 'unknown error'}`,
-          );
-        }
-        continue;
       }
+      continue;
     }
 
     let exists: boolean | undefined;

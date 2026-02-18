@@ -1,10 +1,9 @@
-import { getCachedChecksum, setCachedChecksum } from '../cache/checksum-cache.js';
-import { computeChecksums } from '../checksum/compute-checksum.js';
-import { discoverFiles } from '../files/discover-files.js';
 import { printPlannedActions } from '../output/planner.js';
 import { CliOptions } from '../types.js';
 import { createClient } from './create-client.js';
+import { discoverInputFiles } from './discover-input.js';
 import { isHuman, isVerbose, writeStderr, writeStdout } from './io.js';
+import { resolveChecksumsForFile } from './resolve-checksums.js';
 
 /**
  * Run upload mode and print results.
@@ -45,13 +44,7 @@ export async function runUploadMode(config: CliOptions): Promise<number> {
     writeStderr('info: discovering files');
   }
 
-  const files = await discoverFiles({
-    paths: config.paths,
-    uploadFiles: config.uploadFiles,
-    uploadDirs: config.uploadDirs,
-    globs: config.globs,
-    recursive: config.recursive,
-  });
+  const files = await discoverInputFiles(config);
 
   if (files.length === 0) {
     if (isHuman(config)) {
@@ -82,30 +75,10 @@ export async function runUploadMode(config: CliOptions): Promise<number> {
     }
 
     try {
-      let checksums = await getCachedChecksum(file.absolutePath, file.size, file.mtime, {
-        enabled: config.cacheEnabled,
-        maxMb: config.cacheMaxMb,
-        cachePath: config.cachePath,
-      });
-
-      if (!checksums) {
-        if (isVerbose(config)) {
-          writeStderr('debug: computing checksums');
-        }
-        checksums = await computeChecksums(file.absolutePath, []);
-        await setCachedChecksum(
-          {
-            path: file.absolutePath,
-            size: file.size,
-            mtime: file.mtime,
-            checksums,
-          },
-          {
-            enabled: config.cacheEnabled,
-            maxMb: config.cacheMaxMb,
-            cachePath: config.cachePath,
-          },
-        );
+      const resolved = await resolveChecksumsForFile(config, file);
+      const checksums = resolved.checksums;
+      if (isVerbose(config)) {
+        writeStderr(`debug: ${resolved.cached ? 'cached' : 'computed'} checksums`);
       }
 
       const checksumKey = checksums.sha1;
