@@ -3,7 +3,8 @@ import { CliOptions } from '../types.js';
 import { createClient } from './create-client.js';
 import { discoverInputFiles } from './discover-input.js';
 import { isHuman, isVerbose, writeStderr, writeStdout } from './io.js';
-import { resolveChecksumsForFile } from './resolve-checksums.js';
+import { processUploadFile } from './process-upload-file.js';
+import { formatUploadRecord } from '../output/records.js';
 
 /**
  * Run upload mode and print results.
@@ -74,65 +75,61 @@ export async function runUploadMode(config: CliOptions): Promise<number> {
       writeStderr(`${progress} ${file.absolutePath}`);
     }
 
-    try {
-      const resolved = await resolveChecksumsForFile(config, file);
-      const checksums = resolved.checksums;
-      if (isVerbose(config)) {
-        writeStderr(`debug: ${resolved.cached ? 'cached' : 'computed'} checksums`);
-      }
+    const processed = await processUploadFile({
+      config,
+      file,
+      client,
+      platformId,
+      uploadedChecksums,
+      onDebug: isVerbose(config)
+        ? (message: string): void => writeStderr(`debug: ${message}`)
+        : undefined,
+    });
 
-      const checksumKey = checksums.sha1;
-      if (uploadedChecksums.has(checksumKey)) {
-        if (isHuman(config)) {
-          writeStdout(`skipped\t${file.absolutePath}\treason=duplicate_in_run`);
+    if (isHuman(config)) {
+      if (processed.status === 'uploaded') {
+        writeStdout(
+          formatUploadRecord({
+            status: 'uploaded',
+            file: processed.file,
+          }),
+        );
+      } else if (processed.status === 'skipped_exists') {
+        if (processed.skippedReason === 'already_exists') {
+          writeStdout(
+            formatUploadRecord({
+              status: 'skipped',
+              file: processed.file,
+              reason: 'already_exists',
+              romName: processed.romName ?? 'unknown',
+            }),
+          );
+        } else {
+          writeStdout(
+            formatUploadRecord({
+              status: 'skipped',
+              file: processed.file,
+              reason: 'duplicate_in_run',
+            }),
+          );
         }
-        results.push({ file, status: 'skipped_exists' });
-        continue;
+      } else {
+        writeStdout(
+          formatUploadRecord({
+            status: 'failed',
+            file: processed.file,
+            error: processed.error,
+          }),
+        );
       }
-
-      if (isVerbose(config)) {
-        writeStderr('debug: checking existence in romm');
-      }
-
-      const lookup = await client.lookupRomByHash({
-        crc32: checksums.crc32,
-        md5: checksums.md5,
-        sha1: checksums.sha1,
-      });
-
-      if (lookup.exists) {
-        if (isHuman(config)) {
-          const romName = lookup.rom?.name ?? 'unknown';
-          writeStdout(`skipped\t${file.absolutePath}\treason=already_exists\trom=${romName}`);
-        }
-        results.push({ file, status: 'skipped_exists', romName: lookup.rom?.name });
-        uploadedChecksums.add(checksumKey);
-        continue;
-      }
-
-      if (isVerbose(config)) {
-        writeStderr('debug: uploading');
-      }
-
-      const filename = file.absolutePath.split('/').pop()!;
-      await client.uploadRom({
-        filePath: file.absolutePath,
-        platformId,
-        filename,
-      });
-
-      if (isHuman(config)) {
-        writeStdout(`uploaded\t${file.absolutePath}`);
-      }
-      results.push({ file, status: 'uploaded' });
-      uploadedChecksums.add(checksumKey);
-    } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
-      if (isHuman(config)) {
-        writeStdout(`failed\t${file.absolutePath}\terror=${errorMsg}`);
-      }
-      results.push({ file, status: 'failed', error: errorMsg });
     }
+
+    results.push({
+      file: processed.file,
+      status: processed.status,
+      error: processed.error,
+      romName: processed.romName,
+    });
   }
 
   const uploaded = results.filter((r) => r.status === 'uploaded').length;

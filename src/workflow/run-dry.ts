@@ -1,14 +1,9 @@
-import { ChecksumData, CliOptions, FileInfo } from '../types.js';
+import { CliOptions } from '../types.js';
 import { createClient } from './create-client.js';
 import { discoverInputFiles } from './discover-input.js';
 import { isHuman, isVerbose, writeStderr, writeStdout } from './io.js';
-import { resolveChecksumsForFile } from './resolve-checksums.js';
-
-function statusLabel(exists: boolean | undefined): string {
-  if (exists === true) return 'existing';
-  if (exists === false) return 'new';
-  return 'unknown';
-}
+import { DryRunFileResult, processDryFile } from './process-dry-file.js';
+import { formatDryRecord } from '../output/records.js';
 
 /**
  * Run dry mode and print results.
@@ -53,55 +48,28 @@ export async function runDryMode(config: CliOptions): Promise<number> {
     }
   }
 
-  const results: Array<{
-    file: FileInfo;
-    checksums: ChecksumData;
-    cached: boolean;
-    exists?: boolean;
-    romName?: string;
-  }> = [];
+  const results: DryRunFileResult[] = [];
 
   for (const file of files) {
-    let checksums: ChecksumData;
-    let fromCache: boolean;
-    try {
-      const resolved = await resolveChecksumsForFile(config, file);
-      checksums = resolved.checksums;
-      fromCache = resolved.cached;
+    const processed = await processDryFile({
+      config,
+      file,
+      client,
+      onDebug: isVerbose(config)
+        ? (message: string): void => writeStderr(`debug: ${message}`)
+        : undefined,
+    });
 
-      if (isVerbose(config)) {
-        writeStderr(`debug: ${fromCache ? 'cached' : 'computed'} ${file.absolutePath}`);
-      }
-    } catch (error) {
+    if (processed.error) {
       if (isHuman(config)) {
-        writeStderr(
-          `error: checksum failed ${file.absolutePath}: ${error instanceof Error ? error.message : 'unknown error'}`,
-        );
+        writeStderr(`error: checksum failed ${file.absolutePath}: ${processed.error.error}`);
       }
       continue;
     }
 
-    let exists: boolean | undefined;
-    let romName: string | undefined;
-
-    if (client) {
-      try {
-        const lookup = await client.lookupRomByHash({
-          crc32: checksums.crc32,
-          md5: checksums.md5,
-          sha1: checksums.sha1,
-        });
-
-        exists = lookup.exists;
-        if (lookup.exists && lookup.rom) {
-          romName = lookup.rom.name;
-        }
-      } catch {
-        // Ignore lookup errors for dry mode
-      }
+    if (processed.result) {
+      results.push(processed.result);
     }
-
-    results.push({ file, checksums, cached: fromCache, exists, romName });
   }
 
   if (config.json) {
@@ -132,10 +100,7 @@ export async function runDryMode(config: CliOptions): Promise<number> {
   }
 
   for (const { file, checksums, cached, exists, romName } of results) {
-    const romField = romName ? `\trom=${romName}` : '';
-    writeStdout(
-      `${statusLabel(exists)}\t${file.absolutePath}\tsource=${cached ? 'cache' : 'computed'}\tcrc32=${checksums.crc32}\tmd5=${checksums.md5}\tsha1=${checksums.sha1}${romField}`,
-    );
+    writeStdout(formatDryRecord({ file, checksums, cached, exists, romName }));
   }
 
   const cached = results.filter((r) => r.cached).length;
