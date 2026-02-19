@@ -19,6 +19,12 @@ import {
   createUploadHeaders,
   readUploadFile,
 } from './upload-utils.js';
+import {
+  buildDuplicateError,
+  findDuplicateMatches,
+  isDuplicateError,
+  shouldWarnDuplicateLookupFailure,
+} from './upload-duplicate-check.js';
 
 export interface RommClientOptions {
   baseUrl: string;
@@ -180,26 +186,18 @@ export class RommClient {
     if (!dryRun) {
       try {
         const existingFiles = await this.getFilesByFilename(filename);
-        const duplicateMatches = existingFiles.filter(
-          (f) =>
-            f.crcHash === checksums.crc32 ||
-            f.md5Hash === checksums.md5 ||
-            f.sha1Hash === checksums.sha1,
-        );
+        const duplicateMatches = findDuplicateMatches(existingFiles, checksums);
 
         if (duplicateMatches.length > 0) {
           const duplicateNames = duplicateMatches.map((f) => f.fileName).join(', ');
-          throw new Error(`❌ File with the same checksum already exists in RomM: ${duplicateNames}`);
+          throw buildDuplicateError(duplicateNames);
         }
       } catch (error) {
-        if (
-          error instanceof Error &&
-          error.message.startsWith('❌ File with the same checksum already exists in RomM')
-        ) {
+        if (isDuplicateError(error)) {
           throw error;
         }
 
-        if (!(error instanceof Error && error.message.includes('404'))) {
+        if (shouldWarnDuplicateLookupFailure(error)) {
           console.warn(
             `⚠️  Warning: Duplicate check failed but proceeding with upload. Details: ${error instanceof Error ? error.message : 'unknown error'}`,
           );
