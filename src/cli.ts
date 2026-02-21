@@ -5,6 +5,7 @@
  */
 
 import { Command, OptionValues } from 'commander';
+import { createRequire } from 'node:module';
 import { resolveConfig, validateConfig } from './config.js';
 import { CliOptions } from './types.js';
 import { Reporter } from './output/reporter.js';
@@ -13,11 +14,13 @@ import { runDryMode } from './workflow/run-dry.js';
 import { runUploadMode } from './workflow/run-upload.js';
 
 const program = new Command();
+const require = createRequire(import.meta.url);
+const packageJson = require('../package.json') as { version: string };
 
 program
   .name('romm-uploader')
   .description('Upload ROMs to your RomM instance')
-  .version('0.1.0')
+  .version(packageJson.version)
   .argument('[paths...]', 'ROM file or directory paths to process')
 
   // Core connection options
@@ -122,19 +125,19 @@ async function handleListPlatforms(config: CliOptions): Promise<number> {
   const reporter = new Reporter({ json: config.json, verbose: config.verbose });
   const client = await createClient(config);
 
-  if (!config.password) {
-    console.error('error: password required (--password or ROMM_PASSWORD)');
-    console.error('error: cached tokens are not yet supported for this operation');
-    return 2;
-  }
-
   try {
-    await client.authenticate();
     const platforms = await client.getPlatforms();
     reporter.reportPlatforms(platforms);
     return 0;
   } catch (error) {
-    console.error('error: failed to list platforms:', error instanceof Error ? error.message : error);
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('Password required for authentication')) {
+      console.error(
+        'error: password required (--password or ROMM_PASSWORD) unless a valid auth cache token exists',
+      );
+      return 2;
+    }
+    console.error('error: failed to list platforms:', message);
     return 1;
   }
 }
