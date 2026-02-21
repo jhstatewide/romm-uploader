@@ -2,12 +2,28 @@
   "name": "romm-uploader",
   "version": "0.1.0",
   "description": "Linux-first TypeScript CLI for uploading ROMs to RomM",
+  "type": "module",
   "main": "dist/cli.js",
+  "files": [
+    "dist/",
+    "README.md",
+    "LICENSE",
+    ".env.example"
+  ],
   "bin": {
     "romm-uploader": "dist/cli.js"
   },
+  "repository": {
+    "type": "git",
+    "url": "http://gitea.lan/josh/romm-uploader.git"
+  },
+  "bugs": {
+    "url": "http://gitea.lan/josh/romm-uploader/issues"
+  },
+  "homepage": "http://gitea.lan/josh/romm-uploader",
   "scripts": {
-    "build": "tsc",
+    "clean": "rm -rf dist",
+    "build": "npm run clean && tsc",
     "dev": "tsx src/cli.ts",
     "start": "node dist/cli.js",
     "lint": "eslint src",
@@ -17,7 +33,11 @@
     "test": "npm run build && vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "pack:dry": "npm_config_cache=.npm-cache npm pack --dry-run",
+    "release:check": "npm run typecheck && npm run lint && npm test && npm run pack:dry",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run release:check"
   },
   "keywords": [
     "romm",
@@ -26,7 +46,7 @@
     "cli",
     "retro-gaming"
   ],
-  "author": "",
+  "author": "Joshua Harding <josh@statewidesoftware.com>",
   "license": "MIT",
   "engines": {
     "node": ">=18.0.0"

@@ -36,3 +36,6 @@ coverage/
 
 # Cache (for development)
 .cache/
+
+# Local npm cache for release checks
+.npm-cache/

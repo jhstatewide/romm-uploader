@@ -20,8 +20,11 @@ A Linux-first TypeScript CLI for uploading ROMs to your [RomM](https://romm.app/
 ## Installation
 
 ```bash
-npm install
-npm run build
+# Run without installing
+npx romm-uploader --help
+
+# Or install globally
+npm install -g romm-uploader
 ```
 
 ## Usage
@@ -173,6 +176,9 @@ npm run dev -- --help
 # Build
 npm run build
 
+# Release gate (must pass before publish)
+npm run release:check
+
 # Run tests
 npm test
 
@@ -211,15 +217,11 @@ npm run format
 └── package.json
 ```
 
-## Implementation Phases
+## Release Notes
 
-- [x] **Phase 0**: API research and documentation
-- [x] **Phase 1**: Bootstrap project (current)
-- [ ] **Phase 2**: File discovery + checksum computation
-- [ ] **Phase 3**: ROMM client + existence checking
-- [ ] **Phase 4**: Upload workflow
-- [ ] **Phase 5**: Reliability + DX improvements
-- [ ] **Phase 6**: Testing + packaging
+- `npm publish` is guarded by `prepublishOnly`, which runs `npm run release:check`.
+- `npm run release:check` runs typecheck, lint, tests, and package dry-run.
+- Build output is cleaned before compile to prevent stale artifacts.
 
 ## License
 
